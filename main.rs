@@ -1,16 +1,14 @@
 use actix_web::{get, post, web, App, HttpResponse, HttpServer, Responder};
 use actix_cors::Cors;
-use actix_multipart::Multipart;
-use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
-use std::fs;
-use std::io::Write;
 use chrono::Utc;
-use rumqttc::{AsyncClient, MqttOptions, QoS, Event, Incoming};
+use rumqttc::{AsyncClient, Event, EventLoop, Incoming, MqttOptions, QoS};
 use std::time::Duration;
 
-use mongodb::{bson::doc, options::ClientOptions, options::FindOptions, Client, Collection};
+use mongodb::{bson::doc, options::{ClientOptions, FindOptions}, Client, Collection, Database};
+
+mod ingest;
+mod ota;
 
 // ============================================================
 // 1. STRUKTUR DATA SENSOR
@@ -45,24 +43,14 @@ struct SensorDataKelasA {
 }
 
 // ============================================================
-// 2. STRUKTUR DATA FIRMWARE
-// ============================================================
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct FirmwareInfo {
-    id: String,
-    filename: String,
-    version: String,
-    size: u64,
-    uploaded_at: String,
-    description: String,
-}
-
-// ============================================================
 // 3. STATE GLOBAL
 // ============================================================
+// Daftar firmware tidak lagi disimpan di memori: registri ada di MongoDB
+// (lihat ota.rs), sehingga tidak hilang saat server restart.
 struct AppState {
-    firmwares: Mutex<Vec<FirmwareInfo>>,
     sensor_collection: Collection<SensorData>,
+    db: Database,
+    mqtt: AsyncClient,
 }
 
 // ============================================================
@@ -253,166 +241,44 @@ async fn halo_dunia() -> impl Responder {
 }
 
 // ============================================================
-// 8. ENDPOINT OTA: POST /ota/upload
-// ============================================================
-#[post("/ota/upload")]
-async fn upload_firmware(
-    mut payload: Multipart,
-    state: web::Data<AppState>,
-) -> impl Responder {
-    fs::create_dir_all("firmware").ok();
-
-    let mut filename = String::new();
-    let mut file_data: Vec<u8> = Vec::new();
-    let mut version = String::from("v1.0.0");
-    let mut description = String::from("No description");
-
-    while let Some(item) = payload.next().await {
-        let mut field = match item {
-            Ok(f) => f,
-            Err(_) => continue,
-        };
-        let field_name = field.name().unwrap_or("").to_string();
-        let mut content: Vec<u8> = Vec::new();
-        while let Some(chunk) = field.next().await {
-            match chunk {
-                Ok(bytes) => content.extend_from_slice(&bytes),
-                Err(_) => continue,
-            }
-        }
-
-        match field_name.as_str() {
-            "file" => {
-                let cd = field.content_disposition();
-                filename = cd
-                    .and_then(|c| c.get_filename().map(String::from))
-                    .unwrap_or_else(|| "firmware.bin".to_string());
-                file_data = content;
-            }
-            "version" => version = String::from_utf8_lossy(&content).to_string(),
-            "description" => description = String::from_utf8_lossy(&content).to_string(),
-            _ => {}
-        }
-    }
-
-    if file_data.is_empty() {
-        return HttpResponse::BadRequest().json(serde_json::json!({
-            "error": "File firmware kosong"
-        }));
-    }
-
-    let id = uuid::Uuid::new_v4().to_string();
-    let unique_filename = format!("{}_{}", &id[..8], filename);
-    let file_path = format!("firmware/{}", unique_filename);
-
-    let mut file = match fs::File::create(&file_path) {
-        Ok(f) => f,
-        Err(e) => {
-            return HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": format!("Gagal simpan file: {}", e)
-            }));
-        }
-    };
-    if let Err(e) = file.write_all(&file_data) {
-        return HttpResponse::InternalServerError().json(serde_json::json!({
-            "error": format!("Gagal nulis: {}", e)
-        }));
-    }
-
-    let info = FirmwareInfo {
-        id: id.clone(),
-        filename: unique_filename.clone(),
-        version: version.clone(),
-        size: file_data.len() as u64,
-        uploaded_at: Utc::now().to_rfc3339(),
-        description: description.clone(),
-    };
-
-    state.firmwares.lock().unwrap().push(info.clone());
-
-    println!("📦 [OTA] Firmware baru: {} versi {}", unique_filename, version);
-
-    HttpResponse::Ok().json(serde_json::json!({
-        "pesan": "Firmware berhasil diupload!",
-        "firmware": info
-    }))
-}
-
-// ============================================================
-// 9. ENDPOINT OTA
-// ============================================================
-#[get("/ota/list")]
-async fn list_firmware(state: web::Data<AppState>) -> impl Responder {
-    let firmwares = state.firmwares.lock().unwrap();
-    HttpResponse::Ok().json(&*firmwares)
-}
-
-#[get("/ota/download/{id}")]
-async fn download_firmware(
-    path: web::Path<String>,
-    state: web::Data<AppState>,
-) -> impl Responder {
-    let id = path.into_inner();
-    let firmwares = state.firmwares.lock().unwrap();
-
-    let fw = match firmwares.iter().find(|f| f.id == id) {
-        Some(f) => f.clone(),
-        None => {
-            return HttpResponse::NotFound().json(serde_json::json!({
-                "error": "Firmware gak ditemukan"
-            }));
-        }
-    };
-
-    let file_path = format!("firmware/{}", fw.filename);
-    match fs::read(&file_path) {
-        Ok(content) => {
-            println!("📤 [OTA] Download: {}", fw.filename);
-            HttpResponse::Ok()
-                .content_type("application/octet-stream")
-                .insert_header((
-                    "Content-Disposition",
-                    format!("attachment; filename=\"{}\"", fw.filename),
-                ))
-                .body(content)
-        }
-        Err(e) => HttpResponse::InternalServerError().json(serde_json::json!({
-            "error": format!("Gagal baca: {}", e)
-        })),
-    }
-}
-
-#[get("/ota/latest")]
-async fn latest_firmware(state: web::Data<AppState>) -> impl Responder {
-    let firmwares = state.firmwares.lock().unwrap();
-    match firmwares.last() {
-        Some(fw) => HttpResponse::Ok().json(fw),
-        None => HttpResponse::NotFound().json(serde_json::json!({
-            "error": "Belum ada firmware"
-        })),
-    }
-}
-
-// ============================================================
 // 10. MQTT SUBSCRIBER
 // ============================================================
-async fn start_mqtt_subscriber(state: web::Data<AppState>) {
-    let mut mqttoptions = MqttOptions::new("rust_backend_client", "broker.hivemq.com", 1883);
-    mqttoptions.set_keep_alive(Duration::from_secs(5));
-
-    let (client, mut eventloop) = AsyncClient::new(mqttoptions, 10);
-
-    match client
-        .subscribe("kelas_c_unik_123/data", QoS::AtMostOnce)
-        .await
-    {
-        Ok(_) => println!("📡 [MQTT] Subscribed ke 'kelas_c_unik_123/data'"),
-        Err(e) => println!("❌ [MQTT] Gagal subscribe: {}", e),
-    }
-
+async fn start_mqtt_subscriber(
+    state: web::Data<AppState>,
+    client: AsyncClient,
+    mut eventloop: EventLoop,
+) {
     loop {
         match eventloop.poll().await {
+            // Langganan dipasang ulang setiap kali koneksi (kembali) tersambung.
+            Ok(Event::Incoming(Incoming::ConnAck(_))) => {
+                println!("📡 [MQTT] Tersambung, memasang langganan...");
+                let langganan = [
+                    ("kelas_c_unik_123/data", QoS::AtMostOnce),
+                    ("iot5/+/+/ota/status", QoS::AtLeastOnce),
+                    ("iot5/+/+/ota/ack", QoS::AtLeastOnce),
+                    ("iot5/+/+/telemetry/#", QoS::AtLeastOnce),
+                    ("iot5/+/+/event/#", QoS::AtLeastOnce),
+                    ("iot5/+/+/state/#", QoS::AtLeastOnce),
+                ];
+                for (topik, qos) in langganan {
+                    match client.subscribe(topik, qos).await {
+                        Ok(_) => println!("📡 [MQTT] Subscribed ke '{}'", topik),
+                        Err(e) => println!("❌ [MQTT] Gagal subscribe {}: {}", topik, e),
+                    }
+                }
+            }
             Ok(Event::Incoming(Incoming::Publish(publish))) => {
+                // Kontrak iot5/...: OTA ke modul ota, sisanya (telemetry/event/state) ke modul ingest.
+                if publish.topic.starts_with("iot5/") {
+                    if publish.topic.split('/').nth(3) == Some("ota") {
+                        ota::handle_mqtt(&state, &publish.topic, &publish.payload).await;
+                    } else {
+                        ingest::handle_mqtt(&state, &publish.topic, &publish.payload).await;
+                    }
+                    continue;
+                }
+
                 let payload = String::from_utf8_lossy(&publish.payload);
                 println!("📨 [MQTT] Data: {}", payload);
 
@@ -439,7 +305,10 @@ async fn start_mqtt_subscriber(state: web::Data<AppState>) {
                 }
             }
             Ok(_) => {}
-            Err(e) => eprintln!("⚠️ [MQTT] Error: {:?}", e),
+            Err(e) => {
+                eprintln!("⚠️ [MQTT] Error: {:?}", e);
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
         }
     }
 }
@@ -449,8 +318,6 @@ async fn start_mqtt_subscriber(state: web::Data<AppState>) {
 // ============================================================
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    fs::create_dir_all("firmware").ok();
-
     dotenvy::dotenv().ok();
 
     let mongo_uri = std::env::var("MONGODB_URI")
@@ -477,32 +344,74 @@ async fn main() -> std::io::Result<()> {
 
     println!("✅ MongoDB connected!");
 
-    let sensor_collection: Collection<SensorData> =
-        client.database(&mongo_db).collection(&mongo_col);
+    let db = client.database(&mongo_db);
+    let sensor_collection: Collection<SensorData> = db.collection(&mongo_col);
+    ota::ensure_indexes(&db).await;
+    ingest::ensure_indexes(&db).await;
+
+    // --- MQTT: alamat broker dan kredensial dibaca dari .env ---
+    let mqtt_host = std::env::var("MQTT_HOST")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "broker.hivemq.com".to_string());
+    let mqtt_port: u16 = std::env::var("MQTT_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(1883);
+    let mqtt_id = std::env::var("MQTT_CLIENT_ID")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "rust_backend_client".to_string());
+    // MQTT_PREFER_IPV4=true: pakai alamat IPv4 broker (berguna bila jaringan/VPN/WARP tidak mendukung IPv6).
+    let mqtt_host = if std::env::var("MQTT_PREFER_IPV4").map(|v| v == "true" || v == "1").unwrap_or(false) {
+        let ipv4 = match tokio::net::lookup_host((mqtt_host.as_str(), mqtt_port)).await {
+            Ok(mut it) => it.find(|a| a.is_ipv4()).map(|a| a.ip().to_string()),
+            Err(_) => None,
+        };
+        ipv4.unwrap_or(mqtt_host)
+    } else {
+        mqtt_host
+    };
+    let mut mqttoptions = MqttOptions::new(mqtt_id, mqtt_host, mqtt_port);
+    mqttoptions.set_keep_alive(Duration::from_secs(5));
+    mqttoptions.set_max_packet_size(20 * 1024, 20 * 1024);
+    // Baris kosong di .env (MQTT_USER=) dianggap tidak diisi.
+    let ada = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    if let (Some(u), Some(p)) = (ada("MQTT_USER"), ada("MQTT_PASSWORD")) {
+        mqttoptions.set_credentials(u, p);
+    }
+    let (mqtt_client, eventloop) = AsyncClient::new(mqttoptions, 256);
 
     let app_state = web::Data::new(AppState {
-        firmwares: Mutex::new(Vec::new()),
         sensor_collection,
+        db,
+        mqtt: mqtt_client.clone(),
     });
 
     let mqtt_state = app_state.clone();
     tokio::spawn(async move {
-        start_mqtt_subscriber(mqtt_state).await;
+        start_mqtt_subscriber(mqtt_state, mqtt_client, eventloop).await;
     });
 
     println!("\n🚀 SERVER NYALA di http://127.0.0.1:8080\n");
 
     HttpServer::new(move || {
+        // Bila ALLOWED_ORIGIN diisi (mis. alamat Netlify), hanya asal itu yang diizinkan.
+        let cors = match std::env::var("ALLOWED_ORIGIN") {
+            Ok(o) if !o.is_empty() => Cors::default()
+                .allowed_origin(&o)
+                .allow_any_method()
+                .allow_any_header(),
+            _ => Cors::permissive(),
+        };
         App::new()
-            .wrap(Cors::permissive())
+            .wrap(cors)
             .app_data(app_state.clone())
             .service(terima_data)
             .service(ambil_data)
             .service(halo_dunia)
-            .service(upload_firmware)
-            .service(list_firmware)
-            .service(download_firmware)
-            .service(latest_firmware)
+            .configure(ota::configure)
+            .configure(ingest::configure)
     })
     .bind(("0.0.0.0", 8080))?
     .run()
