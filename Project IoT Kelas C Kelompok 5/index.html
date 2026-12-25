@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dashboard IoT - Kelas C</title>
+    <!-- Library Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <style>
+        * { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; padding: 0; box-sizing: border-box; }
+        body { background: #f0f4f8; padding: 30px; }
+        .container { max-width: 1100px; margin: 0 auto; }
+        h1 { color: #0a3d62; border-left: 6px solid #0a3d62; padding-left: 20px; margin-bottom: 30px; }
+        .card { background: white; border-radius: 18px; padding: 25px; margin-bottom: 25px; box-shadow: 0 8px 20px rgba(0,0,0,0.05); }
+        .card h2 { font-size: 1.2rem; color: #2c3e50; margin-bottom: 15px; }
+        
+        /* Grid Statistik */
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 15px; margin-bottom: 20px; }
+        .stat-box { background: #eef5ff; padding: 15px; border-radius: 14px; text-align: center; }
+        .stat-box .label { font-size: 0.8rem; color: #6c7a89; }
+        .stat-box .value { font-size: 1.8rem; font-weight: 700; color: #0a3d62; }
+        .stat-box.hum { background: #e0f7fa; }
+        .stat-box.hum .value { color: #00838f; }
+        
+        /* Tabel */
+        table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+        th, td { padding: 12px 8px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+        th { background: #f8fafc; color: #2c3e50; }
+        
+        /* Badges */
+        .badge { background: #10b981; color: white; padding: 2px 12px; border-radius: 30px; font-size: 0.75rem; }
+        .badge-hum { background: #06b6d4; }
+        .badge-warning { background: #f59e0b; color: white; padding: 2px 12px; border-radius: 30px; font-size: 0.75rem; }
+        .badge-danger { background: #ef4444; color: white; padding: 2px 12px; border-radius: 30px; font-size: 0.75rem; }
+        .badge-arabica { background: #3b82f6; color: white; padding: 2px 12px; border-radius: 30px; font-size: 0.75rem; }
+        .badge-robusta { background: #d97706; color: white; padding: 2px 12px; border-radius: 30px; font-size: 0.75rem; }
+        
+        /* Tombol */
+        .btn { background: #0a3d62; color: white; border: none; padding: 8px 22px; border-radius: 30px; cursor: pointer; font-weight: 600; text-decoration: none; display: inline-block; }
+        .btn-sm { padding: 5px 15px; font-size: 0.8rem; }
+        .btn-green { background: #10b981; }
+        .btn-green:hover { background: #059669; }
+        .refresh-btn { background: #0a3d62; color: white; border: none; padding: 8px 22px; border-radius: 30px; cursor: pointer; font-weight: 600; }
+        .refresh-btn:hover { background: #1e5a7a; }
+        
+        /* Grafik */
+        .charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        @media (max-width: 768px) { .charts-grid { grid-template-columns: 1fr; } }
+        .chart-container { position: relative; height: 250px; }
+        
+        /* Form OTA */
+        .empty-state { color: #94a3b8; text-align: center; padding: 30px 0; }
+        .upload-form { display: flex; flex-direction: column; gap: 12px; padding: 20px; background: #f8fafc; border-radius: 14px; border: 2px dashed #cbd5e1; }
+        .upload-form label { font-weight: 600; color: #334155; font-size: 0.85rem; }
+        .upload-form input[type="text"], .upload-form input[type="file"] { padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 0.9rem; }
+        .status-msg { margin-top: 15px; padding: 10px 15px; border-radius: 8px; display: none; }
+        .status-msg.success { background: #d1fae5; color: #065f46; display: block; }
+        .status-msg.error { background: #fee2e2; color: #991b1b; display: block; }
+        .conn-status { font-size: 0.8rem; color: #64748b; margin-top: 8px; }
+
+        /* ======================================================== */
+        /* CSS KHUSUS UNTUK PRINT / SAVE AS PDF                     */
+        /* ======================================================== */
+        @media print {
+            /* Sembunyikan semua elemen di body */
+            body * { visibility: hidden; }
+            /* Munculkan cuma reportCard dan isinya */
+            #reportCard, #reportCard * { visibility: visible; }
+            /* Atur posisi reportCard biar pas di atas kertas */
+            #reportCard { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none; border: none; }
+            /* Sembunyikan tombol download pas di-print */
+            .no-print { display: none !important; }
+            /* Biarin grafik canvas kelihatan */
+            canvas { max-width: 100%; height: auto !important; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>📊 Dashboard IoT — Kelas C</h1>
+
+    <!-- Statistik -->
+    <div class="card">
+        <h2>📈 Ringkasan</h2>
+        <div class="stats-grid">
+            <div class="stat-box"><div class="label">Total Data</div><div class="value" id="totalData">0</div></div>
+            <div class="stat-box"><div class="label">Suhu Terakhir</div><div class="value" id="lastSuhu">-</div></div>
+            <div class="stat-box hum"><div class="label">Kelembapan Terakhir</div><div class="value" id="lastHum">-</div></div>
+            <div class="stat-box"><div class="label">Device Terakhir</div><div class="value" id="lastDevice">-</div></div>
+        </div>
+        
+        <!-- Tombol Aksi -->
+        <div style="display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap;">
+            <button class="refresh-btn" onclick="ambilData()">🔄 Refresh Data</button>
+            <button class="refresh-btn" onclick="downloadData()" style="background: #8b5cf6;">⬇️ Download Data Lama (suhu/kelembapan)</button>
+        </div>
+        
+        <div class="conn-status" id="connStatus"></div>
+    </div>
+
+    <!-- D1/D2: Status Perangkat -->
+    <div class="card">
+        <h2>📟 Status Perangkat</h2>
+        <p style="font-size:0.85rem;color:#64748b;margin-bottom:10px;">Status dari pesan <code>state/online</code> dan waktu pesan terakhir. Versi firmware dibaca dari telemetri alat, bukan dari catatan unggahan.</p>
+        <div style="overflow-x:auto;">
+        <table>
+            <thead><tr><th>Perangkat</th><th>Status</th><th>Firmware</th><th>Slot</th><th>Terakhir terlihat</th><th>Mode</th><th>Pesan (diterima / ditolak / duplikat)</th><th>Keterangan</th></tr></thead>
+            <tbody id="perangkatBody"><tr><td colspan="8" class="empty-state">Belum ada perangkat yang mengirim data.</td></tr></tbody>
+        </table>
+        </div>
+    </div>
+
+    <!-- D3: Deret waktu inferensi -->
+    <div class="card">
+        <h2>🧠 Hasil Inferensi</h2>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin:10px 0 15px;">
+            <label style="font-size:0.85rem;">Perangkat<br><select id="infDevice" onchange="ambilInferensi()" style="padding:8px;border:1px solid #cbd5e1;border-radius:8px;"></select></label>
+            <label style="font-size:0.85rem;">Rentang waktu<br>
+                <select id="infRentang" onchange="ambilInferensi()" style="padding:8px;border:1px solid #cbd5e1;border-radius:8px;">
+                    <option value="15">15 menit terakhir</option><option value="60" selected>1 jam terakhir</option>
+                    <option value="360">6 jam terakhir</option><option value="1440">24 jam terakhir</option><option value="0">Semua</option>
+                </select></label>
+            <label style="font-size:0.85rem;">Sumber data<br>
+                <select id="infSintetis" onchange="ambilInferensi()" style="padding:8px;border:1px solid #cbd5e1;border-radius:8px;">
+                    <option value="semua">Semua</option><option value="nyata">Nyata saja</option><option value="sintetis">Sintetis saja</option>
+                </select></label>
+            <label style="font-size:0.85rem;">Mode<br>
+                <select id="infMode" onchange="ambilInferensi()" style="padding:8px;border:1px solid #cbd5e1;border-radius:8px;">
+                    <option value="semua">Semua</option><option value="live">Live</option><option value="replay">Replay</option>
+                </select></label>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+            <button class="refresh-btn" onclick="buatLaporan()">📄 Laporan ML (PDF)</button>
+            <button class="refresh-btn" onclick="unduhCsvML()" style="background:#8b5cf6;">⬇️ Hasil ML (CSV)</button>
+        </div>
+        <div class="stats-grid">
+            <div class="stat-box"><div class="label">Jumlah inferensi</div><div class="value" id="infJumlah">0</div></div>
+            <div class="stat-box"><div class="label">Label terakhir</div><div class="value" id="infTerakhir" style="font-size:1.3rem;">-</div></div>
+            <div class="stat-box"><div class="label">Latensi rata-rata (µs)</div><div class="value" id="infLatMean">-</div></div>
+            <div class="stat-box"><div class="label">Latensi P95 (µs)</div><div class="value" id="infLatP95">-</div></div>
+            <div class="stat-box"><div class="label">Di luar rentang</div><div class="value" id="infLuar" style="color:#d97706;">0</div></div>
+        </div>
+        <p id="infSebaran" style="font-size:0.9rem;color:#334155;margin:10px 0;"></p>
+        <div style="height:280px;"><canvas id="inferensiChart"></canvas></div>
+        <p style="font-size:0.8rem;color:#64748b;margin-top:8px;">Menampilkan hingga 500 inferensi terbaru sesuai filter. Garis = skor tiap kelas (0 sampai 1).</p>
+    </div>
+
+    <!-- D6: Alarm -->
+    <div class="card">
+        <h2>🔔 Alarm</h2>
+        <h3 style="margin:10px 0;color:#0a3d62;">Alarm aktif <small id="alarmAktifKet" style="font-weight:400;color:#64748b;"></small></h3>
+        <div style="overflow-x:auto;"><table>
+            <thead><tr><th>Waktu</th><th>Perangkat</th><th>Jenis</th><th>Tingkat</th><th>Pesan</th></tr></thead>
+            <tbody id="alarmAktifBody"><tr><td colspan="5" class="empty-state">Tidak ada alarm aktif.</td></tr></tbody>
+        </table></div>
+        <h3 style="margin:20px 0 10px;color:#0a3d62;">Riwayat alarm (50 terakhir)</h3>
+        <div style="overflow-x:auto;"><table>
+            <thead><tr><th>Waktu</th><th>Perangkat</th><th>Jenis</th><th>Tingkat</th><th>Pesan</th></tr></thead>
+            <tbody id="alarmRiwayatBody"><tr><td colspan="5" class="empty-state">Belum ada alarm.</td></tr></tbody>
+        </table></div>
+    </div>
+
+    <!-- Penerimaan Data (validasi, surat mati, penghitung) -->
+    <div class="card" id="ingestCard">
+        <h2>📥 Penerimaan Data MQTT</h2>
+        <div class="stats-grid" style="margin-top: 15px;">
+            <div class="stat-box"><div class="label">Diterima</div><div class="value" id="ingDiterima">0</div></div>
+            <div class="stat-box"><div class="label">Ditolak</div><div class="value" id="ingDitolak" style="color:#dc2626;">0</div></div>
+            <div class="stat-box"><div class="label">Duplikat Dibuang</div><div class="value" id="ingDuplikat">0</div></div>
+            <div class="stat-box"><div class="label">Di Luar Rentang</div><div class="value" id="ingLuar" style="color:#d97706;">0</div></div>
+        </div>
+        <h3 style="margin-top:20px;margin-bottom:10px;color:#0a3d62;">🗑️ Muatan Ditolak Terakhir (Surat Mati)</h3>
+        <div style="overflow-x:auto;">
+        <table>
+            <thead><tr><th>Waktu</th><th>Topik</th><th>Alasan</th><th>Detail</th></tr></thead>
+            <tbody id="suratMatiBody"><tr><td colspan="4" class="empty-state">Belum ada penolakan.</td></tr></tbody>
+        </table>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:15px;">
+            <a class="btn btn-sm" id="csvPenghitung" href="#" target="_blank">⬇️ penghitung_penerimaan.csv</a>
+            <a class="btn btn-sm" id="csvSuratMati" href="#" target="_blank">⬇️ surat_mati_contoh.csv</a>
+            <a class="btn btn-sm" id="linkSkema" href="#" target="_blank">📄 Skema muatan v1.0</a>
+        </div>
+    </div>
+
+    <!-- Grafik 2 Kolom -->
+    <div class="charts-grid">
+        <div class="card">
+            <h2>🌡️ Grafik Suhu</h2>
+            <div class="chart-container"><canvas id="suhuChart"></canvas></div>
+        </div>
+        <div class="card">
+            <h2>💧 Grafik Kelembapan</h2>
+            <div class="chart-container"><canvas id="humChart"></canvas></div>
+        </div>
+    </div>
+
+    <!-- Tabel Data -->
+    <div class="card">
+        <h2>📋 Data Terkini (50 Terakhir)</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Device ID</th>
+                    <th>Suhu (°C)</th>
+                    <th>Kelembapan (%)</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody id="dataTableBody">
+                <tr><td colspan="4" class="empty-state">Memuat data...</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <!-- OTA -->
+    <div class="card">
+        <h2>📦 Manajemen Firmware (OTA)</h2>
+        <div style="margin-bottom:15px;">
+            <label style="font-weight:600;color:#334155;font-size:0.85rem;">Token Admin (untuk upload &amp; kirim update)</label>
+            <input type="password" id="adminToken" placeholder="isi token admin server" autocomplete="off"
+                   style="padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;width:100%;margin-top:4px;" />
+        </div>
+        <div class="upload-form">
+            <h3 style="color:#0a3d62;">⬆️ Upload Firmware Baru (.bin)</h3>
+            <div><label>File Firmware</label><input type="file" id="firmwareFile" accept=".bin" /></div>
+            <div><label>Versi</label><input type="text" id="firmwareVersion" placeholder="v1.0.0" value="v1.0.0" /></div>
+            <div><label>Kode versi (angka, harus naik tiap versi baru)</label><input type="text" id="firmwareCode" placeholder="1" value="1" /></div>
+            <div><label>Deskripsi</label><input type="text" id="firmwareDescription" placeholder="Firmware pertama" /></div>
+            <button class="btn btn-green" onclick="uploadFirmware()">⬆️ Upload</button>
+            <div id="uploadStatus" class="status-msg"></div>
+        </div>
+
+        <h3 style="margin-top:25px;margin-bottom:10px;color:#0a3d62;">📋 Daftar Firmware</h3>
+        <table>
+            <thead>
+                <tr><th>Versi</th><th>Kode</th><th>Nama File</th><th>Ukuran</th><th>SHA-256</th><th>Deskripsi</th></tr>
+            </thead>
+            <tbody id="firmwareTableBody">
+                <tr><td colspan="6" class="empty-state">Belum ada firmware.</td></tr>
+            </tbody>
+        </table>
+        <button class="refresh-btn" style="margin-top:15px;" onclick="ambilFirmware()">🔄 Refresh Firmware</button>
+
+        <div class="upload-form" style="margin-top:25px;">
+            <h3 style="color:#0a3d62;">🚀 Kirim Update ke Alat</h3>
+            <div><label>Firmware</label><select id="kampanyeFirmware" style="padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;"></select></div>
+            <div><label>Tenant (nama kelompok/pasangan, huruf kecil)</label><input type="text" id="kampanyeTenant" placeholder="kelas-c" value="kelas-c" /></div>
+            <div><label>ID alat (pisahkan dengan koma)</label><input type="text" id="kampanyeDevices" placeholder="g01-b01" /></div>
+            <label style="font-weight:400;"><input type="checkbox" id="kampanyeFailtest" /> Ini firmware uji-gagal (-failtest) untuk tes rollback</label>
+            <button class="btn btn-green" onclick="mulaiKampanye()">🚀 Mulai Update</button>
+            <div id="kampanyeStatus" class="status-msg"></div>
+        </div>
+
+        <h3 style="margin-top:25px;margin-bottom:10px;color:#0a3d62;">📡 Progres Update per Alat</h3>
+        <div style="overflow-x:auto;">
+        <table>
+            <thead>
+                <tr><th>Kampanye</th><th>Alat</th><th>Versi</th><th>Status</th><th>Potongan (diterima/total)</th><th>Lama di status</th><th>Keterangan</th></tr>
+            </thead>
+            <tbody id="kampanyeTableBody">
+                <tr><td colspan="7" class="empty-state">Belum ada kampanye.</td></tr>
+            </tbody>
+        </table>
+        </div>
+        <a class="btn btn-sm" style="margin-top:15px;" href="#" id="csvLink" target="_blank">⬇️ Unduh registri_firmware.csv</a>
+    </div>
+</div>
+
+<script>
+    const API_BASE = 'https://iot-backend-app.bluemushroom-5d2d7e62.japaneast.azurecontainerapps.io';
+
+    let suhuChartInstance = null;
+    let humChartInstance = null;
+    let aiChartInstance = null;
+
+    async function ambilData() {
+        try {
+            const response = await fetch(`${API_BASE}/data`);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json();
+
+            document.getElementById('connStatus').textContent = '✅ Terhubung ke Azure • ' + new Date().toLocaleTimeString();
+            renderDashboard(data);
+        } catch (error) {
+            console.error('Error:', error);
+            document.getElementById('dataTableBody').innerHTML = `<tr><td colspan="4" style="color:red;text-align:center;">❌ Gagal ambil data: ${error.message}</td></tr>`;
+            document.getElementById('connStatus').textContent = '❌ Gagal terhubung • ' + new Date().toLocaleTimeString();
+        }
+    }
+
+    function renderDashboard(data) {
+        if (!data || data.length === 0) {
+            document.getElementById('dataTableBody').innerHTML = `<tr><td colspan="4" class="empty-state">Belum ada data.</td></tr>`;
+            return;
+        }
+
+        document.getElementById('totalData').textContent = data.length;
+        const last = data[0];
+        document.getElementById('lastSuhu').textContent = (last.suhu || 0).toFixed(1) + '°C';
+        document.getElementById('lastHum').textContent = (last.kelembaban || 0).toFixed(1) + '%';
+        document.getElementById('lastDevice').textContent = last.device_id || '-';
+
+        let rows = '';
+        data.forEach(item => {
+            let suhu = Number(item.suhu) || 0;
+            let kelembaban = Number(item.kelembaban) || 0;
+
+            // Status berbasis aturan ambang sederhana (bukan prediksi AI)
+            let statusHtml = '<span class="badge">Normal</span>';
+            if (suhu < 20 || suhu > 35 || kelembaban < 50 || kelembaban > 80) {
+                statusHtml = '<span class="badge badge-danger">Anomali</span>';
+            } else if (suhu > 32 || kelembaban > 75) {
+                statusHtml = '<span class="badge badge-warning">Warning</span>';
+            }
+
+            rows += `<tr>
+                <td>${esc(item.device_id || '-')}</td>
+                <td>${suhu.toFixed(1)}</td>
+                <td><span class="badge badge-hum">${kelembaban.toFixed(1)}</span></td>
+                <td>${statusHtml}</td>
+            </tr>`;
+        });
+        document.getElementById('dataTableBody').innerHTML = rows;
+        updateCharts(data);
+    }
+
+    async function ambilPenerimaan() {
+        try {
+            const p = await (await fetch(`${API_BASE}/ingest/penghitung`)).json();
+            const t = p.total || {};
+            document.getElementById('ingDiterima').textContent = t.diterima ?? 0;
+            document.getElementById('ingDitolak').textContent = t.ditolak ?? 0;
+            document.getElementById('ingDuplikat').textContent = t.duplikat ?? 0;
+            document.getElementById('ingLuar').textContent = t.di_luar_rentang ?? 0;
+            const sm = await (await fetch(`${API_BASE}/ingest/surat-mati?limit=10`)).json();
+            const tb = document.getElementById('suratMatiBody');
+            tb.innerHTML = (!sm || sm.length === 0)
+                ? '<tr><td colspan="4" class="empty-state">Belum ada penolakan.</td></tr>'
+                : sm.map(r => `<tr>
+                    <td>${esc(r.received_at)}</td>
+                    <td>${esc(r.topic)}</td>
+                    <td><span class="badge-danger">${esc(r.alasan)}</span></td>
+                    <td>${esc(r.detail)}</td>
+                </tr>`).join('');
+        } catch (e) { console.error('Error penerimaan:', e); }
+    }
+
+    function updateCharts(data) {
+        const last10 = data.slice(0, 10).reverse();
+        const labels = last10.map((_, i) => `#${i+1}`);
+        const suhuData = last10.map(item => item.suhu || 0);
+        const humData = last10.map(item => item.kelembaban || 0);
+
+        const suhuCtx = document.getElementById('suhuChart').getContext('2d');
+        if (suhuChartInstance) suhuChartInstance.destroy();
+        suhuChartInstance = new Chart(suhuCtx, {
+            type: 'line',
+            data: { labels, datasets: [{ label: 'Suhu (°C)', data: suhuData, borderColor: '#dc2626', backgroundColor: 'rgba(220, 38, 38, 0.1)', tension: 0.2, fill: true, pointBackgroundColor: '#dc2626', pointRadius: 4 }] },
+            options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: false, grid: { color: '#e9ecef' } }, x: { grid: { display: false } } } }
+        });
+
+        const humCtx = document.getElementById('humChart').getContext('2d');
+        if (humChartInstance) humChartInstance.destroy();
+        humChartInstance = new Chart(humCtx, {
+            type: 'line',
+            data: { labels, datasets: [{ label: 'Kelembapan (%)', data: humData, borderColor: '#0891b2', backgroundColor: 'rgba(8, 145, 178, 0.1)', tension: 0.2, fill: true, pointBackgroundColor: '#0891b2', pointRadius: 4 }] },
+            options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, max: 100, grid: { color: '#e9ecef' } }, x: { grid: { display: false } } } }
+        });
+    }
+
+    // Escape semua teks dari server sebelum masuk innerHTML (cegah XSS)
+    function esc(x) {
+        return String(x ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    }
+    function tokenAdmin() {
+        const t = document.getElementById('adminToken').value.trim();
+        try { if (t) sessionStorage.setItem('adminToken', t); } catch (e) {}
+        return t;
+    }
+    function pesan(el, ok, teks) {
+        el.className = 'status-msg ' + (ok ? 'success' : 'error');
+        el.textContent = teks;
+    }
+
+    let daftarFirmware = [];
+    async function ambilFirmware() {
+        try {
+            const response = await fetch(`${API_BASE}/ota/list`);
+            daftarFirmware = await response.json();
+            const tbody = document.getElementById('firmwareTableBody');
+            const sel = document.getElementById('kampanyeFirmware');
+            if (!daftarFirmware || daftarFirmware.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="6" class="empty-state">Belum ada firmware.</td></tr>`;
+                sel.innerHTML = '';
+                return;
+            }
+            const dipilih = sel.value;
+            let rows = '';
+            let opsi = '';
+            daftarFirmware.slice().reverse().forEach(fw => {
+                rows += `<tr>
+                    <td><span class="badge">${esc(fw.version)}</span>${fw.failtest ? ' <span class="badge-danger">failtest</span>' : ''}</td>
+                    <td>${esc(fw.version_code)}</td>
+                    <td>${esc(fw.filename)}</td>
+                    <td>${(Number(fw.size) / 1024).toFixed(2)} KB</td>
+                    <td title="${esc(fw.sha256)}"><code>${esc(String(fw.sha256 || '').slice(0, 12))}…</code></td>
+                    <td>${esc(fw.description)}</td>
+                </tr>`;
+                opsi += `<option value="${esc(fw.id)}">${esc(fw.version)} (kode ${esc(fw.version_code)})</option>`;
+            });
+            tbody.innerHTML = rows;
+            sel.innerHTML = opsi;
+            if (dipilih) sel.value = dipilih;
+        } catch (error) { console.error('Error firmware:', error); }
+    }
+
+    async function uploadFirmware() {
+        const fileInput = document.getElementById('firmwareFile');
+        const statusDiv = document.getElementById('uploadStatus');
+        if (!fileInput.files[0]) return pesan(statusDiv, false, '❌ Pilih file dulu!');
+
+        const formData = new FormData();
+        formData.append('file', fileInput.files[0]);
+        formData.append('version', document.getElementById('firmwareVersion').value.trim());
+        formData.append('version_code', document.getElementById('firmwareCode').value.trim());
+        formData.append('description', document.getElementById('firmwareDescription').value.trim());
+
+        statusDiv.className = 'status-msg'; statusDiv.textContent = '⏳ Mengupload...';
+        try {
+            const response = await fetch(`${API_BASE}/ota/upload`, {
+                method: 'POST', body: formData, headers: { 'x-admin-token': tokenAdmin() }
+            });
+            const result = await response.json();
+            if (response.ok) {
+                pesan(statusDiv, true, `✅ ${result.pesan}`);
+                fileInput.value = ''; document.getElementById('firmwareDescription').value = '';
+                ambilFirmware();
+            } else {
+                pesan(statusDiv, false, `❌ ${result.error || 'Gagal upload'}`);
+            }
+        } catch (error) { pesan(statusDiv, false, `❌ Error: ${error.message}`); }
+    }
+
+    async function mulaiKampanye() {
+        const statusDiv = document.getElementById('kampanyeStatus');
+        const devices = document.getElementById('kampanyeDevices').value.split(',').map(x => x.trim()).filter(Boolean);
+        const body = {
+            firmware_id: document.getElementById('kampanyeFirmware').value,
+            tenant: document.getElementById('kampanyeTenant').value.trim(),
+            device_ids: devices,
+            izinkan_failtest: document.getElementById('kampanyeFailtest').checked
+        };
+        if (!body.firmware_id) return pesan(statusDiv, false, '❌ Pilih firmware dulu!');
+        if (devices.length === 0) return pesan(statusDiv, false, '❌ Isi minimal satu ID alat.');
+        try {
+            const response = await fetch(`${API_BASE}/ota/campaigns`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'x-admin-token': tokenAdmin() },
+                body: JSON.stringify(body)
+            });
+            const result = await response.json();
+            if (response.ok) {
+                pesan(statusDiv, true, `✅ ${result.pesan}: ${result.campaign_id} (${result.jumlah_potongan} potongan)`);
+                ambilKampanye();
+            } else {
+                pesan(statusDiv, false, `❌ ${result.error || 'Gagal memulai kampanye'}`);
+            }
+        } catch (error) { pesan(statusDiv, false, `❌ Error: ${error.message}`); }
+    }
+
+    function badgeStatus(k) {
+        if (k.mandek) return '<span class="badge-warning">MANDEK</span>';
+        const s = k.state;
+        let kelas = 'badge';
+        if (s === 'FAILED' || s === 'ROLLED_BACK' || s === 'OFFER_TIMEOUT' || s === 'GAGAL_KIRIM') kelas = 'badge-danger';
+        else if (s === 'CONFIRMED') kelas = 'badge';
+        else kelas = 'badge-warning';
+        return `<span class="${kelas}">${esc(s)}</span>`;
+    }
+
+    async function ambilKampanye() {
+        try {
+            const response = await fetch(`${API_BASE}/ota/campaigns?limit=50`);
+            const list = await response.json();
+            const tbody = document.getElementById('kampanyeTableBody');
+            if (!list || list.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="7" class="empty-state">Belum ada kampanye.</td></tr>`;
+                return;
+            }
+            tbody.innerHTML = list.map(k => {
+                let ket = k.alasan ? esc(k.alasan) : '';
+                if (k.state === 'ROLLED_BACK') ket = 'Update gagal, kembali ke versi lama. ' + ket;
+                if (k.mandek) ket = 'Tidak ada kabar dari alat. ' + ket;
+                if (!k.dari_perangkat && !k.terminal) ket = ket || 'Menunggu jawaban alat';
+                return `<tr>
+                    <td>${esc(k.campaign_id)}</td>
+                    <td>${esc(k.device_id)}</td>
+                    <td>${esc(k.fw_version)}</td>
+                    <td>${badgeStatus(k)}</td>
+                    <td>${esc(k.chunk_diterima)} / ${esc(k.chunk_total)} <small>(terkirim ${esc(k.chunk_terkirim)})</small></td>
+                    <td>${esc(k.lama_di_state_s)} dtk</td>
+                    <td>${ket}</td>
+                </tr>`;
+            }).join('');
+        } catch (error) { console.error('Error kampanye:', error); }
+    }
+
+    // ===== D1/D2: status perangkat =====
+    let konfigurasi = { labels: [], device_lost_seconds: 90, alarm_aktif_menit: 10 };
+    async function muatKonfigurasi() {
+        try { konfigurasi = await (await fetch(`${API_BASE}/ingest/konfigurasi`)).json(); } catch (e) { console.error(e); }
+    }
+    const STATUS_TAMPIL = {
+        daring: ['Daring', 'badge'],
+        luring_terberitahu: ['Luring (terberitahu)', 'badge-warning'],
+        hilang_kontak: ['Hilang kontak', 'badge-danger']
+    };
+    function waktuLalu(s) {
+        s = Number(s) || 0;
+        if (s < 60) return s + ' dtk lalu';
+        if (s < 3600) return Math.floor(s / 60) + ' mnt lalu';
+        if (s < 86400) return Math.floor(s / 3600) + ' jam lalu';
+        return Math.floor(s / 86400) + ' hari lalu';
+    }
+    async function ambilPerangkat() {
+        try {
+            const list = await (await fetch(`${API_BASE}/devices`)).json();
+            const tb = document.getElementById('perangkatBody');
+            if (!list || list.length === 0) {
+                tb.innerHTML = '<tr><td colspan="8" class="empty-state">Belum ada perangkat yang mengirim data.</td></tr>';
+            } else {
+                tb.innerHTML = list.map(d => {
+                    const st = STATUS_TAMPIL[d.status] || [d.status, 'badge'];
+                    return `<tr>
+                        <td>${esc(d.device_id)}</td>
+                        <td><span class="${st[1]}">${esc(st[0])}</span></td>
+                        <td>${esc(d.fw_version || '-')}</td>
+                        <td>${esc(d.slot_aktif || '-')}</td>
+                        <td>${esc(waktuLalu(d.detik_sejak_terlihat))}</td>
+                        <td>${esc(d.mode || '-')}${d.synthetic ? ' <span class="badge-warning">sintetis</span>' : ''}</td>
+                        <td>${esc(d.diterima)} / ${esc(d.ditolak)} / ${esc(d.duplikat)}</td>
+                        <td>${esc(d.keterangan || '')}</td>
+                    </tr>`;
+                }).join('');
+            }
+            const sel = document.getElementById('infDevice');
+            const dipilih = sel.value;
+            const ids = (list || []).map(d => d.device_id);
+            if (sel.options.length !== ids.length || ids.some((id, i) => sel.options[i].value !== id)) {
+                sel.innerHTML = ids.map(id => `<option value="${esc(id)}">${esc(id)}</option>`).join('');
+                if (dipilih && ids.includes(dipilih)) {
+                    sel.value = dipilih;
+                } else {
+                    // Pilihan awal: perangkat yang paling baru mengirim inferensi.
+                    const terbaru = list.filter(d => d.inferensi_ms).sort((a, b) => b.inferensi_ms - a.inferensi_ms)[0];
+                    if (terbaru) sel.value = terbaru.device_id;
+                }
+                ambilInferensi();
+            }
+        } catch (e) { console.error('Error perangkat:', e); }
+    }
+
+    // ===== D3: deret waktu inferensi =====
+    let inferChart = null;
+    const WARNA = ['#ef4444', '#0ea5e9', '#22c55e', '#a855f7', '#f59e0b', '#14b8a6'];
+    function persentil(arr, p) {
+        if (!arr.length) return null;
+        const a = arr.slice().sort((x, y) => x - y);
+        const k = (a.length - 1) * p;
+        const f = Math.floor(k), c = Math.ceil(k);
+        return a[f] + (a[c] - a[f]) * (k - f);
+    }
+    async function ambilInferensi() {
+        const dev = document.getElementById('infDevice').value;
+        if (!dev) return;
+        const rentang = Number(document.getElementById('infRentang').value);
+        const sint = document.getElementById('infSintetis').value;
+        const mode = document.getElementById('infMode').value;
+        const p = new URLSearchParams({ device_id: dev, limit: '500' });
+        if (rentang > 0) p.set('dari_ms', String(Date.now() - rentang * 60000));
+        if (sint === 'nyata') p.set('synthetic', 'false');
+        if (sint === 'sintetis') p.set('synthetic', 'true');
+        if (mode !== 'semua') p.set('mode', mode);
+        try {
+            const rows = (await (await fetch(`${API_BASE}/telemetry/inference?${p}`)).json()).reverse();
+            barisML = rows;
+            document.getElementById('infJumlah').textContent = rows.length;
+            document.getElementById('infTerakhir').textContent = rows.length ? (rows[rows.length - 1].label || '-') : '-';
+            const lat = rows.map(r => Number(r.latensi_inferensi_us)).filter(x => !isNaN(x));
+            document.getElementById('infLatMean').textContent = lat.length ? (lat.reduce((a, b) => a + b, 0) / lat.length).toFixed(1) : '-';
+            document.getElementById('infLatP95').textContent = lat.length ? persentil(lat, 0.95).toFixed(1) : '-';
+            document.getElementById('infLuar').textContent = rows.filter(r => r.di_luar_rentang).length;
+            const hit = {};
+            rows.forEach(r => { const l = r.label || '(tanpa label)'; hit[l] = (hit[l] || 0) + 1; });
+            document.getElementById('infSebaran').textContent = rows.length
+                ? 'Sebaran label: ' + Object.entries(hit).map(([l, n]) => `${l} ${n} (${(100 * n / rows.length).toFixed(0)}%)`).join(' · ')
+                : 'Belum ada inferensi pada filter ini.';
+            const n = Math.max(0, ...rows.map(r => (r.skor || []).length));
+            const datasets = [];
+            for (let i = 0; i < n; i++) {
+                datasets.push({
+                    label: (konfigurasi.labels && konfigurasi.labels[i]) || ('skor ' + i),
+                    data: rows.map(r => (r.skor ? r.skor[i] : null)),
+                    borderColor: WARNA[i % WARNA.length], backgroundColor: WARNA[i % WARNA.length],
+                    borderWidth: 2, pointRadius: rows.length > 100 ? 0 : 3, tension: 0.2
+                });
+            }
+            const labels = rows.map(r => new Date(r.waktu_efektif_ms).toLocaleTimeString('id-ID'));
+            if (inferChart) {
+                inferChart.data.labels = labels;
+                inferChart.data.datasets = datasets;
+                inferChart.update();
+            } else {
+                inferChart = new Chart(document.getElementById('inferensiChart'), {
+                    type: 'line', data: { labels, datasets },
+                    options: { responsive: true, maintainAspectRatio: false, animation: false, scales: { y: { min: 0, max: 1 } } }
+                });
+            }
+        } catch (e) { console.error('Error inferensi:', e); }
+    }
+
+    // ===== Laporan hasil ML (mengikuti filter yang sedang dipilih) =====
+    let barisML = [];
+    function unduhCsvML() {
+        if (!barisML.length) return alert('Belum ada data pada filter ini.');
+        const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+        const kolom = ['waktu_efektif','device_id','model_id','label','label_benar','skor_tertinggi','latensi_inferensi_us','mode','synthetic'];
+        const isi = barisML.map(r => kolom.map(k => q(k === 'skor_tertinggi' ? (r.skor && r.skor.length ? Math.max(...r.skor) : '') : r[k])).join(','));
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([[kolom.join(',')].concat(isi).join('\n')], { type: 'text/csv' }));
+        a.download = 'hasil_ml.csv';
+        a.click();
+    }
+    function buatLaporan() {
+        if (!barisML.length) return alert('Belum ada data pada filter ini.');
+        const n = barisML.length;
+        const kelas = {};
+        barisML.forEach(r => {
+            const k = kelas[r.label || '-'] ||= { n: 0, skor: 0 };
+            k.n++; k.skor += r.skor && r.skor.length ? Math.max(...r.skor) : 0;
+        });
+        const berlabel = barisML.filter(r => r.label_benar);
+        const benar = berlabel.filter(r => r.label === r.label_benar).length;
+        const akurasi = berlabel.length ? (100 * benar / berlabel.length).toFixed(1) + '% (' + benar + ' dari ' + berlabel.length + ')' : 'tidak dapat dihitung (tidak ada label_benar)';
+        const lat = barisML.map(r => Number(r.latensi_inferensi_us)).filter(x => !isNaN(x));
+        const rata = lat.length ? (lat.reduce((a, b) => a + b, 0) / lat.length).toFixed(1) : '-';
+        const p95 = lat.length ? persentil(lat, 0.95).toFixed(1) : '-';
+        const sintetis = barisML.filter(r => r.synthetic).length;
+        const model = [...new Set(barisML.map(r => r.model_id).filter(Boolean))].join(', ') || '-';
+        const waktu = r => new Date(r.waktu_efektif_ms).toLocaleString('id-ID');
+        const tabel = Object.entries(kelas).sort((a, b) => b[1].n - a[1].n).map(([l, k]) =>
+            `<tr><td>${esc(l)}</td><td>${k.n}</td><td>${(100 * k.n / n).toFixed(1)}%</td><td>${(k.skor / k.n).toFixed(3)}</td></tr>`).join('');
+        const gambar = inferChart ? inferChart.toBase64Image() : '';
+        const w = window.open('', '_blank');
+        if (!w) return alert('Izinkan pop-up untuk membuat laporan.');
+        w.document.write(`<title>Laporan Hasil ML</title>
+            <style>body{font-family:Segoe UI,sans-serif;margin:32px;color:#1e293b}table{border-collapse:collapse;width:100%;margin:8px 0 20px}td,th{border:1px solid #cbd5e1;padding:6px 10px;text-align:left}img{max-width:100%}</style>
+            <h1>Laporan Hasil Inferensi Machine Learning</h1>
+            <p>Dibuat: ${new Date().toLocaleString('id-ID')}</p>
+            <table>
+              <tr><th>Perangkat</th><td>${esc(barisML[0].device_id)}</td></tr>
+              <tr><th>Model</th><td>${esc(model)}</td></tr>
+              <tr><th>Periode</th><td>${esc(waktu(barisML[0]))} s.d. ${esc(waktu(barisML[n - 1]))}</td></tr>
+              <tr><th>Jumlah inferensi</th><td>${n}${n >= 500 ? ' (dibatasi 500 terbaru)' : ''}</td></tr>
+              <tr><th>Data sintetis</th><td>${sintetis} dari ${n}</td></tr>
+              <tr><th>Akurasi</th><td>${akurasi}</td></tr>
+              <tr><th>Latensi rata-rata / P95</th><td>${rata} / ${p95} µs</td></tr>
+            </table>
+            <h2>Sebaran kelas</h2>
+            <table><tr><th>Kelas</th><th>Jumlah</th><th>Persentase</th><th>Rata-rata skor</th></tr>${tabel}</table>
+            ${gambar ? '<h2>Grafik skor</h2><img src="' + gambar + '">' : ''}`);
+        w.document.close();
+        setTimeout(() => w.print(), 500);
+    }
+
+    // ===== D6: alarm aktif dan riwayat =====
+    function barisAlarm(rows) {
+        return rows.map(r => {
+            const kelas = r.tingkat === 'kritis' ? 'badge-danger' : (r.tingkat === 'peringatan' ? 'badge-warning' : 'badge');
+            return `<tr>
+                <td>${esc(new Date(r.waktu_efektif_ms).toLocaleString('id-ID'))}</td>
+                <td>${esc(r.device_id)}</td>
+                <td>${esc(r.jenis)}</td>
+                <td><span class="${kelas}">${esc(r.tingkat)}</span></td>
+                <td>${esc(r.pesan)}</td>
+            </tr>`;
+        }).join('');
+    }
+    async function ambilAlarm() {
+        try {
+            const rows = await (await fetch(`${API_BASE}/telemetry/alarm?limit=50`)).json();
+            const menit = konfigurasi.alarm_aktif_menit || 10;
+            const batas = Date.now() - menit * 60000;
+            const aktif = rows.filter(r => r.received_ms >= batas && r.tingkat !== 'info');
+            document.getElementById('alarmAktifKet').textContent = `(peringatan/kritis dalam ${menit} menit terakhir)`;
+            document.getElementById('alarmAktifBody').innerHTML = aktif.length
+                ? barisAlarm(aktif) : '<tr><td colspan="5" class="empty-state">Tidak ada alarm aktif.</td></tr>';
+            document.getElementById('alarmRiwayatBody').innerHTML = rows.length
+                ? barisAlarm(rows) : '<tr><td colspan="5" class="empty-state">Belum ada alarm.</td></tr>';
+        } catch (e) { console.error('Error alarm:', e); }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        ambilData();
+        try { document.getElementById('adminToken').value = sessionStorage.getItem('adminToken') || ''; } catch (e) {}
+        document.getElementById('csvLink').href = `${API_BASE}/ota/registri.csv`;
+        ambilFirmware();
+        ambilKampanye();
+        ambilPenerimaan();
+        muatKonfigurasi().then(() => { ambilPerangkat(); ambilAlarm(); });
+        document.getElementById('csvPenghitung').href = `${API_BASE}/ingest/penghitung.csv`;
+        document.getElementById('csvSuratMati').href = `${API_BASE}/ingest/surat_mati.csv`;
+        document.getElementById('linkSkema').href = `${API_BASE}/ingest/skema`;
+        setInterval(ambilPenerimaan, 5000);
+        setInterval(ambilPerangkat, 5000);
+        setInterval(ambilInferensi, 5000);
+        setInterval(ambilAlarm, 10000);
+        setInterval(ambilData, 10000);
+        setInterval(ambilFirmware, 15000);
+        setInterval(ambilKampanye, 3000);
+    });
+</script>
+
+</body>
+</html>
